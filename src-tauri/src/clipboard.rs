@@ -767,8 +767,8 @@ pub(crate) fn send_return_key(enigo: &mut Enigo, key_type: AutoSubmitKey) -> Res
     Ok(())
 }
 
-fn should_send_auto_submit(auto_submit: bool, paste_method: PasteMethod) -> bool {
-    auto_submit && paste_method != PasteMethod::None
+fn should_send_auto_submit(auto_submit: bool, paste_method: PasteMethod, text: &str) -> bool {
+    auto_submit && paste_method != PasteMethod::None && !text.trim().is_empty()
 }
 
 pub fn paste(text: String, app_handle: AppHandle) -> Result<(), String> {
@@ -788,6 +788,11 @@ pub fn paste(text: String, app_handle: AppHandle) -> Result<(), String> {
         "Using paste method: {:?}, delay before: {}ms, delay after: {}ms",
         paste_method, paste_delay_ms, paste_delay_after_ms
     );
+
+    let auto_submit = should_send_auto_submit(settings.auto_submit, paste_method, &text);
+    if settings.auto_submit && text.trim().is_empty() {
+        info!("Skipping auto-submit because pasted text is empty or whitespace-only");
+    }
 
     // Perform the paste operation
     match paste_method {
@@ -816,7 +821,7 @@ pub fn paste(text: String, app_handle: AppHandle) -> Result<(), String> {
                         &app_handle,
                         &paste_method,
                         enigo,
-                        settings.auto_submit,
+                        auto_submit,
                         settings.auto_submit_key,
                         settings.clipboard_handling,
                     )
@@ -846,7 +851,7 @@ pub fn paste(text: String, app_handle: AppHandle) -> Result<(), String> {
         }
     }
 
-    if should_send_auto_submit(settings.auto_submit, paste_method) {
+    if auto_submit {
         std::thread::sleep(Duration::from_millis(50));
         if let Err(error) = with_enigo(&app_handle, |enigo| {
             send_return_key(enigo, settings.auto_submit_key)
@@ -946,22 +951,84 @@ e.g. 28:1 28:0 means pressing on the Enter button on a standard US keyboard.
     }
 
     #[test]
+    fn auto_submit_skipped_for_empty_text() {
+        for method in [
+            PasteMethod::CtrlV,
+            PasteMethod::CtrlShiftV,
+            PasteMethod::ShiftInsert,
+            PasteMethod::Direct,
+            PasteMethod::ExternalScript,
+        ] {
+            assert!(!should_send_auto_submit(true, method, ""), "{method:?}");
+        }
+    }
+
+    #[test]
+    fn auto_submit_skipped_for_whitespace_text() {
+        for method in [
+            PasteMethod::CtrlV,
+            PasteMethod::CtrlShiftV,
+            PasteMethod::ShiftInsert,
+            PasteMethod::Direct,
+            PasteMethod::ExternalScript,
+        ] {
+            // Includes the appended trailing space and Unicode whitespace.
+            for text in [" ", "\t\r\n", " \t\r\n\u{00a0}\u{2003} "] {
+                assert!(!should_send_auto_submit(true, method, text), "{method:?}");
+            }
+        }
+    }
+
+    #[test]
     fn auto_submit_requires_setting_enabled() {
-        assert!(!should_send_auto_submit(false, PasteMethod::CtrlV));
-        assert!(!should_send_auto_submit(false, PasteMethod::Direct));
+        assert!(!should_send_auto_submit(
+            false,
+            PasteMethod::CtrlV,
+            " transcript "
+        ));
+        assert!(!should_send_auto_submit(
+            false,
+            PasteMethod::Direct,
+            " transcript "
+        ));
     }
 
     #[test]
     fn auto_submit_skips_none_paste_method() {
-        assert!(!should_send_auto_submit(true, PasteMethod::None));
+        assert!(!should_send_auto_submit(
+            true,
+            PasteMethod::None,
+            " transcript "
+        ));
     }
 
     #[test]
     fn auto_submit_runs_for_active_paste_methods() {
-        assert!(should_send_auto_submit(true, PasteMethod::CtrlV));
-        assert!(should_send_auto_submit(true, PasteMethod::Direct));
-        assert!(should_send_auto_submit(true, PasteMethod::CtrlShiftV));
-        assert!(should_send_auto_submit(true, PasteMethod::ShiftInsert));
+        assert!(should_send_auto_submit(
+            true,
+            PasteMethod::CtrlV,
+            " transcript "
+        ));
+        assert!(should_send_auto_submit(
+            true,
+            PasteMethod::Direct,
+            " transcript "
+        ));
+        assert!(should_send_auto_submit(
+            true,
+            PasteMethod::CtrlShiftV,
+            " transcript "
+        ));
+        assert!(should_send_auto_submit(
+            true,
+            PasteMethod::ShiftInsert,
+            " transcript "
+        ));
+        assert!(should_send_auto_submit(
+            true,
+            PasteMethod::ExternalScript,
+            " transcript "
+        ));
     }
 
     #[test]
